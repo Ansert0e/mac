@@ -128,61 +128,125 @@ final class Player: ObservableObject {
     }
 }
 
+let lima = Color(red: 0.74, green: 0.93, blue: 0.22)
+let asfalto = Color(red: 0.09, green: 0.10, blue: 0.11)
+let lata = Color(red: 0.17, green: 0.19, blue: 0.21)
+
+func reloj(_ s: Double) -> String { String(format: "%d:%02d", Int(s) / 60, Int(s) % 60) }
+
 struct ContentView: View {
     @StateObject private var player = Player()
     @State private var importing = false
     @State private var name = ""
+    @State private var volumes: [UUID: Float] = [:]
+    @State private var muted: Set<UUID> = []
+    @State private var solo: Set<UUID> = []
     private let timer = Timer.publish(every: 0.05, on: .main, in: .common).autoconnect()
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 16) {
-                HStack {
-                    Button("Cargar pistas") { importing = true }
-                    Spacer()
-                    Toggle("Loop", isOn: $player.loop).fixedSize()
-                }
-                ProgressView(value: min(player.position, player.duration), total: max(player.duration, 1))
-                HStack(spacing: 24) {
-                    Button(player.playing ? "Pausar" : "Reproducir") {
-                        if player.playing { player.stop() } else { player.play(from: player.position) }
+        ZStack {
+            asfalto.ignoresSafeArea()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    HStack {
+                        Text("PlayTrash").font(.system(size: 34, weight: .black, design: .rounded)).foregroundColor(lima)
+                        Spacer()
+                        Button { importing = true } label: { Label("Pistas", systemImage: "folder.fill") }.buttonStyle(.bordered)
                     }
-                    Button("Al inicio") { player.stop(); player.position = 0 }
-                }
-                .buttonStyle(.borderedProminent)
-                HStack {
-                    TextField("Nombre: Coro, Verso…", text: $name).textFieldStyle(.roundedBorder)
-                    Button("Marcar aquí") { player.addMark(name); name = "" }
-                }
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 130))], spacing: 10) {
-                    ForEach(Array(player.marks.enumerated()), id: \.offset) { i, mark in
-                        Button { player.pick(i) } label: {
-                            Text(mark.name).font(.title2.bold()).frame(maxWidth: .infinity, minHeight: 80)
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .tint(player.queued == i ? .orange : player.current == i ? .green : .indigo)
-                        .contextMenu { Button("Borrar", role: .destructive) { player.remove(i) } }
+                    transport
+                    pads
+                    HStack {
+                        TextField("Nombre de la parte", text: $name).textFieldStyle(.roundedBorder)
+                        Button("Marcar aquí") { player.addMark(name); name = "" }.buttonStyle(.bordered)
                     }
+                    .disabled(player.tracks.isEmpty)
+                    mixer
                 }
-                ForEach(player.tracks) { track in TrackRow(track: track) }
+                .padding(20)
             }
-            .padding()
         }
+        .tint(lima)
         .fileImporter(isPresented: $importing, allowedContentTypes: [.audio], allowsMultipleSelection: true) {
-            if case .success(let urls) = $0 { player.position = 0; player.load(urls) }
+            if case .success(let urls) = $0 {
+                player.position = 0; muted = []; solo = []; volumes = [:]
+                player.load(urls)
+            }
         }
         .onReceive(timer) { _ in player.tick() }
     }
-}
 
-struct TrackRow: View {
-    let track: Track
-    @State private var volume: Float = 1
-    var body: some View {
-        HStack {
-            Text(track.name).lineLimit(1).frame(width: 130, alignment: .leading)
-            Slider(value: $volume, in: 0...1)
-                .onChange(of: volume) { track.node.volume = $0 }
+    var transport: some View {
+        VStack(spacing: 12) {
+            HStack {
+                Text(reloj(player.position)).font(.system(size: 48, weight: .bold).monospacedDigit())
+                Spacer()
+                Text(reloj(player.duration)).font(.title3.monospacedDigit()).foregroundColor(.secondary)
+            }
+            ProgressView(value: min(player.position, player.duration), total: max(player.duration, 1))
+            HStack(spacing: 36) {
+                Button { player.stop(); player.position = 0 } label: { Image(systemName: "backward.end.fill") }
+                Button {
+                    if player.playing { player.stop() } else { player.play(from: player.position) }
+                } label: { Image(systemName: player.playing ? "pause.circle.fill" : "play.circle.fill").font(.system(size: 68)) }
+                Button { player.loop.toggle() } label: {
+                    Image(systemName: "repeat").foregroundColor(player.loop ? lima : .gray)
+                }
+            }
+            .font(.title)
+        }
+        .padding(18)
+        .background(lata, in: RoundedRectangle(cornerRadius: 20))
+    }
+
+    @ViewBuilder var pads: some View {
+        if player.marks.isEmpty {
+            Text(player.tracks.isEmpty ? "Tocá Pistas y elegí los audios de una canción." : "Marcá dónde empieza cada parte.")
+                .foregroundColor(.secondary)
+        }
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), spacing: 12)], spacing: 12) {
+            ForEach(Array(player.marks.enumerated()), id: \.offset) { i, mark in
+                let now = player.current == i, next = player.queued == i
+                Button { player.pick(i) } label: {
+                    VStack(spacing: 4) {
+                        Text(mark.name).font(.title2.bold())
+                        Text(next ? "Sigue" : now ? "Sonando" : reloj(mark.time)).font(.footnote)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 96)
+                    .foregroundColor(now || next ? .black : .white)
+                    .background(now ? lima : next ? Color.orange : lata, in: RoundedRectangle(cornerRadius: 16))
+                }
+                .contextMenu { Button("Borrar", role: .destructive) { player.remove(i) } }
+            }
+        }
+    }
+
+    var mixer: some View {
+        VStack(spacing: 8) {
+            ForEach(player.tracks) { t in
+                HStack(spacing: 10) {
+                    Text((t.name as NSString).deletingPathExtension).lineLimit(1).frame(width: 90, alignment: .leading)
+                    chip("M", on: muted.contains(t.id), color: .red) { muted.formSymmetricDifference([t.id]); mix() }
+                    chip("S", on: solo.contains(t.id), color: .yellow) { solo.formSymmetricDifference([t.id]); mix() }
+                    Slider(value: Binding(get: { volumes[t.id] ?? 1 }, set: { volumes[t.id] = $0; mix() }), in: 0...1)
+                }
+                .padding(10)
+                .background(lata, in: RoundedRectangle(cornerRadius: 12))
+            }
+        }
+    }
+
+    func chip(_ text: String, on: Bool, color: Color, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(text).bold().frame(width: 34, height: 34)
+                .foregroundColor(on ? .black : .white)
+                .background(on ? color : asfalto, in: RoundedRectangle(cornerRadius: 8))
+        }
+    }
+
+    func mix() {
+        for t in player.tracks {
+            let audible = !muted.contains(t.id) && (solo.isEmpty || solo.contains(t.id))
+            t.node.volume = audible ? volumes[t.id] ?? 1 : 0
         }
     }
 }
