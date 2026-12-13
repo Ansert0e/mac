@@ -1,0 +1,40 @@
+name: Crear IPA
+on: workflow_dispatch
+jobs:
+  ipa:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Generar proyecto
+        run: |
+          brew install xcodegen
+          cat > project.yml <<'EOF'
+          name: SaltaPistas
+          targets:
+            SaltaPistas:
+              type: application
+              platform: iOS
+              deploymentTarget: "16.0"
+              sources: [SaltaPistas.swift]
+              info:
+                path: Info.plist
+                properties:
+                  UILaunchScreen: {}
+                  UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+              settings:
+                base:
+                  PRODUCT_BUNDLE_IDENTIFIER: com.ejemplo.saltapistas
+                  SWIFT_VERSION: "5.0"
+                  TARGETED_DEVICE_FAMILY: "1,2"
+          EOF
+          xcodegen generate
+      - name: Compilar sin firma
+        run: |
+          xcodebuild -project SaltaPistas.xcodeproj -target SaltaPistas -sdk iphoneos -configuration Release CODE_SIGNING_ALLOWED=NO SYMROOT="$PWD/build" build
+          mkdir Payload
+          cp -R build/Release-iphoneos/SaltaPistas.app Payload/
+          zip -r SaltaPistas.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SaltaPistas-ipa
+          path: SaltaPistas.ipa
